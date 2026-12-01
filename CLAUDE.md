@@ -116,7 +116,7 @@ src/
   settings/index.ts → settings/bridge.ts, settings/namespace.ts, settings/patch.ts
   settings/bridge.ts → settings/namespace.ts, settings/patch.ts
   terminal/detect.ts → terminal/kinds.ts
-  terminal/resolve.ts → terminal/kinds.ts, platform.ts
+  terminal/resolve.ts → terminal/detect.ts（复用 resolveCommand）, terminal/kinds.ts
   terminal/store.ts → terminal/kinds.ts, terminal/detect.ts
   platform.ts → terminal/detect.ts（复用 resolveCommand）
   persistence.ts → constants.ts, logger.ts
@@ -174,7 +174,7 @@ src/
 
 **读写同通道**：必须读写走同一 settings 通道（owner scope → 服务级 get → describe 扫描，逐能力探测）。旧实现读 cordis loader 的 volatile 引用、写 settings user 层，两通道互不可见导致读回恒空、每次启动判首跑并覆盖用户配置。volatile 字段的稳定引用（cosmokit `Symbol.for('cosmokit.volatile.write')`）需在通道内解包为标量，否则 JSON 序列化后只剩 `{}`、字符串字段永远"读不到"。
 
-**路径解析**：`resolveProfile()` 把 `TerminalProfile` 转成 node-pty 的 `{ file, args }`。**Windows 上 node-pty 不做 PATH/PATHEXT 查找**，裸命令名（`pwsh`、`cmd`）会直接以 `File not found: ` 失败，必须给完整路径——`resolveCommand()` 用 `where`/`which` 解析，并过滤 `WindowsApps` 下的 App Execution Alias 占位符（0 字节重解析点，spawn 必失败）。
+**路径解析**：`resolveProfile()` 把 `TerminalProfile` 转成 node-pty 的 `{ file, args }`。**Windows 上 node-pty 不做 PATH/PATHEXT 查找**，裸命令名（`pwsh`、`cmd`）会直接以 `File not found: ` 失败，必须给完整路径——`resolveCommand()` 用 `where`/`which` 解析。PATH 里只有 `WindowsApps` 下 App Execution Alias 的情况（winget / Store 装的 PowerShell 7 就是这样：`%LOCALAPPDATA%\Microsoft\WindowsApps\Microsoft.PowerShell_8wekyb3d8bbwe\pwsh.exe`，0 字节重解析点）**不能一律过滤**：先用 `readlink` 解出真实目标、确认存在即可用，返回的是别名路径本身（按包族名固定，跨应用版本升级不变，真实路径带 `_7.7.0.0_x64__` 版本号目录会变）；目标缺失（应用已卸载/包损坏）才跳过。该解析由 `detect.ts` 的 `resolveCommand` 单点实现，`platform.ts` 与 `resolve.ts` 都复用它，不允许各自再写一份过滤逻辑。
 
 **持久化**：配置表在 `Config` schema 里是 **JSON 字符串**（`terminalProfiles`），不是嵌套数组——schemastery 对对象数组的 round-trip 行为不保证，字符串是唯一稳定形态。空串 = 用启动探测结果。
 
@@ -193,7 +193,7 @@ src/
 - **终端数据绝不进日志**：pty 输出与 WebSocket 数据帧是用户会话内容，不写日志
 - **CSS overflow:hidden 陷阱**：包含 `position:absolute` 浮层（如下拉菜单）的容器不能设 `overflow:hidden`，否则浮层被裁剪不可见
 - **composer 是 fixed 后代的包含块**：对话期 DSH 的 `.composerSeat` 带 `will-change: transform`（`ui-conversation/src/client/skeleton/ConversationRoot.module.css`），会让 `conversation.input.dock` 槽内的 `position:fixed` 以 composer 为基准而非视口：面板不再贴窗口底边，`left`/`width` 也按视口算的值叠加到 composer 偏移上，表现为折叠条/面板错位、被窗口下沿裁掉；新会话（hero 态，无 transform）反而正常，于是现象像"时好时坏"。独立模式的面板必须 `createPortal` 到 `document.body`，几何测量改用留在槽内的 `.dshTermAnchor` 零尺寸锚点；这也是 `ui-conversation` README 对 dock 槽参与者的硬要求（fixed 浮层一律 portal 到 body）。
-- **Windows 上 spawn 必须给完整路径**：node-pty 的 `spawn` 在 Windows 上**不做 PATH/PATHEXT 查找**，传裸命令名（`pwsh`、`cmd`、`bash`）直接以 `File not found: ` 失败（错误消息里的路径是空串，极易误判为 cwd 问题）。所有终端命令都要先经 `where`/`which` 解析成绝对路径，并过滤 `WindowsApps` 下的 App Execution Alias 占位符
+- **Windows 上 spawn 必须给完整路径**：node-pty 的 `spawn` 在 Windows 上**不做 PATH/PATHEXT 查找**，传裸命令名（`pwsh`、`cmd`、`bash`）直接以 `File not found: ` 失败（错误消息里的路径是空串，极易误判为 cwd 问题）。所有终端命令都要先经 `where`/`which` 解析成绝对路径。**不要一律过滤 `WindowsApps`**：winget / Store 安装的程序（PowerShell 7、Windows Terminal 等）在 PATH 里只有 `%LOCALAPPDATA%\Microsoft\WindowsApps` 下的 App Execution Alias（0 字节 `IO_REPARSE_TAG_APPEXECLINK` 重解析点），`where` 只返回它们——曾因整段过滤导致 winget 装的 pwsh 探测不到、下拉菜单缺 PowerShell 7。判定方式是用 `readlink` 解出真实目标（Node 20+ 的 libuv 支持该重解析标签）并确认目标存在；别名本身可直接被 ConPTY spawn（已实测），且别名路径按包族名固定、跨应用版本稳定，所以取别名路径而非带版本号的真实目标
 - **跨半字段名必须逐字对齐**：宿主半与浏览器半经 HTTP 通信、无编译期校验，字段名拼写不一致会静默回落到默认分支（曾因客户端发 `terminalType`、宿主半读 `profileId`，导致下拉菜单选了任何类型都开出默认 shell，且无任何报错）
 - **单文件行数阈值**：建议 <600 行。超过时按职责边界拆分到子模块，不要按"太长了"随意切半
 - **DSH 宿主终端快捷键拦截**：DSH 桌面端用 **native keyboard bridge** 处理快捷键——快捷键通过 Electron 原生层截获，经 IPC 发给 renderer 的 `installNativeKeyboard`，直接调用 `registry.dispatch`，**完全绕过 DOM keydown 事件**。因此 `window.addEventListener('keydown', ...)` 拦截器在桌面端无效。必须用 DSH shortcuts 系统的 **fixed 命令机制**：注册与 `terminal.new` 相同绑定的 fixed 命令，使其从 `bindings`（生效）移入 `conflicts`（阻塞），dispatch 时返回 `blocked` 不执行；同时通过 `observeFixedInput` 监听 fixed input 触发打开我们的终端。用户可能在 DSH 设置里改过 `terminal.new` 的绑定，必须从 `shortcuts.catalog` 动态读取当前绑定而非硬编码。`shortcuts` 服务可能在插件 `apply` 之后才注册，必须用 `ctx.inject(['shortcuts'], ...)` 等待而非 `ctx.get` 即时探测。兼容模式下 `openTab` 需设 `target: 'bottom'` 才能打开到底部工作台而非右侧边栏（DSH-better-sidebar 默认在有 native surface 时打开到右侧边栏）
