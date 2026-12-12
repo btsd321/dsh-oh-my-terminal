@@ -5,7 +5,8 @@
  *
  * 构建产物说明：
  * - lib/index.js：宿主半（ESM/Node），external 排除 @deepseek-ai/*、@lydell/node-pty、ws 等原生依赖
- * - lib/client.js：浏览器半（CJS/browser），用 __ModuleLoader__ 注册壳包裹，external 排除 react
+ * - lib/client.js：浏览器半（CJS/browser），用 __ModuleLoader__ 注册壳包裹，external 排除
+ *   react / react/jsx-runtime / react-dom / react-dom/client（由 DSH 宿主模块表提供）
  * - lib/xterm.css：从 @xterm/xterm 复制的样式表，由宿主半 serve 给浏览器
  *
  * 约束：
@@ -43,7 +44,11 @@ await build({
   entryPoints: [join(ROOT, 'src', 'client.tsx')],
   outfile: join(LIB, 'client.js'),
   format: 'cjs', platform: 'browser', target: 'es2020',
-  bundle: true, external: ['react'],
+  bundle: true,
+  // 宿主模块表提供 react、react/jsx-runtime、react-dom、react-dom/client 四个入口：
+  // DSH 0.3 起宿主统一提供 React 19，插件若自带 React 副本（尤其是 react-dom），
+  // 会在模块求值期读到宿主 React 上已删除的内部字段，直接抛 TypeError 导致插件加载失败。
+  external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client'],
   jsx: 'transform', jsxFactory: 'React.createElement', jsxFragment: 'React.Fragment',
   banner: {
     js: `window.__ModuleLoader__.load({ id: ${JSON.stringify(pkg.name)}, factory: (require) => { var module = { exports: {} }; var exports = module.exports;`,
