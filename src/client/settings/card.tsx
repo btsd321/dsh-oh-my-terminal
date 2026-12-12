@@ -22,6 +22,7 @@ import {
   formReducer,
   createInitialFormState,
   buildOpsFromDirty,
+  type FormAction,
   type FormState,
 } from './store.js';
 import { ProfileTable } from './profile-table.js';
@@ -111,7 +112,7 @@ interface SettingsFormProps {
   /** 表单状态 */
   state: FormState;
   /** dispatch 函数 */
-  dispatch: React.Dispatch<React.ReducerAction<typeof formReducer>>;
+  dispatch: React.Dispatch<FormAction>;
 }
 
 /**

@@ -161,7 +161,7 @@ function isDefaultWorkspace(path: string): boolean {
  * 默认工作区会话没有绑定具体项目目录，此时终端应在用户家目录（~）启动，
  * 而非 DSH 进程的 process.cwd()（可能是安装目录或其他非预期路径）。
  *
- * workspaceRegistry 的 `host` 属性是 private（0.2.0-rc.2/0.2.1-rc.2 均如此），
+ * workspaceRegistry 的 `host` 属性是 private（0.3.0-rc.1 的 WorkspaceRegistry 同样如此），
  * 不能直接访问 `host.sessionPath()`。改为用公开的 `list()` 遍历工作区列表，
  * 找到 `sessionIds` 包含目标 sessionId 的工作区，取其 `path`。
  *
@@ -180,7 +180,7 @@ function resolveSessionCwd(
   if (typeof sessionId === 'string' && sessionId.length > 0 && workspaceRegistry !== undefined) {
     try {
       // workspaceRegistry.list() 返回 Workspace[]，每个含 path 与 sessionIds
-      // （dsh-workspace 服务提供，0.2.0-rc.2/0.2.1-rc.2 公开 API 一致）
+      // （dsh-workspace 服务提供，0.3.0-rc.1 公开 API 一致）
       const reg = workspaceRegistry as { list?: () => Array<{ path?: string; sessionIds?: readonly string[] }> };
       const workspaces = typeof reg.list === 'function' ? reg.list() : [];
       const ws = workspaces.find(w => Array.isArray(w.sessionIds) && w.sessionIds.includes(sessionId));
