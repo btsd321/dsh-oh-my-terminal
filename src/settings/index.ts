@@ -43,7 +43,7 @@ export interface SettingsChannel {
 /**
  * settings 服务能力面（不同宿主版本暴露面不同，逐能力探测）。
  *
- * dsh 0.2.0-rc.2 起的 SettingsForms 无运行时命名空间注册（register）方法——
+ * dsh 0.3.0-rc.1 的 SettingsForms 无运行时命名空间注册（register）方法——
  * 命名空间由 cordis loader entries（configEditor.configuration()）按 entry id
  * 自动发现。读写统一走服务级 describe/update，不再有 owner scope 二级句柄。
  */
@@ -80,7 +80,7 @@ function isVolatileRef(value: unknown): value is { get(): unknown } {
 /**
  * 读取命名空间解析值。
  *
- * dsh 0.2.0-rc.2/0.2.1-rc.2 的 SettingsForms 无运行时 register 与服务级
+ * dsh 0.3.0-rc.1 的 SettingsForms 无运行时 register 与服务级
  * get——命名空间由 cordis loader entry id 自动发现，读取统一走
  * describe().find(ns).value。返回前把 volatile 字段的稳定引用解包成标量，
  * 调用方拿到的就是普通配置值。读不到时返回 undefined，调用方按"读不到"降级。
@@ -125,7 +125,7 @@ function readNamespaceValue(
 /**
  * 注册 settings 命名空间（幂等，须先于任何 settings 读写）。
  *
- * dsh 0.2.0-rc.2/0.2.1-rc.2 的 SettingsForms 无运行时命名空间注册方法——
+ * dsh 0.3.0-rc.1 的 SettingsForms 无运行时命名空间注册方法——
  * 命名空间由 cordis loader entries 按 entry id（本插件的 `terminal-panel`）
  * 自动发现，无需也不可运行时 register。本函数仅配置非自动模式（configure）
  * 并在 settings 服务注入后触发就绪回调，交出同命名空间的读写通道——
