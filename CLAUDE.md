@@ -184,6 +184,7 @@ src/
 
 - **插件形态**：宿主产物必须 ESM；命令名匹配 `/^[a-z][a-z0-9_-]*$/`；defineTool 的 object 节点必须写 `additionalProperties`；路由只走已鉴权通道
 - **ESM 合规**：所有源文件是 ESM 模块，**禁止使用 `require()`**——必须用顶层 `import` 或动态 `await import()`。esbuild 会把 `require()` 转成 `__require()` 包装，在 DSH 的 Electron 进程中可能失败（曾导致 Git Bash 探测静默失败）
+- **客户端构建必须 external 宿主模块表**：`react`、`react/jsx-runtime`、`react-dom`、`react-dom/client` 四个入口一律 external，由 DSH 宿主模块表提供；devDependencies 跟随宿主的 React 19 类型（`react`/`react-dom` `^19.3.1`、`@types/*` `~19.3`）。插件自带 React 副本会在模块求值期读取宿主 React 上已删除的内部字段，直接抛 TypeError 让客户端半整体加载失败（设置页报“插件未能完成同步”）
 - **@lydell/node-pty**：`spawn` 时 `cwd` 必须存在且可访问，否则进程立即退出；Windows 上用 ConPTY，POSIX 上用 openpty，不要手动 `fork`
 - **原生绑定懒加载**：宿主半不写顶层静态 `import { spawn } from '@lydell/node-pty'`。ESM 的异常发生在模块求值期，原生绑定一旦加载失败，整个 `lib/index.js` 就变成不可导入、dsh 报 `failed to import`，插件连 `apply` 都执行不到；改成首次创建会话时 `await import()`，失败被收敛在会话创建这一步，错误消息可读，插件其余路由仍可用
 - **精确钉 `@lydell/node-pty@1.1.0`**：它是 microsoft/node-pty 的预编译分发版（API 同源），N-API 产物一份二进制同时覆盖 ABI 127（Node 22）与 ABI 137（Node 24）；但该包 `dist-tags.latest` 指向 1.2.0-beta 系列，所以必须精确写 `1.1.0`，不能用 `^` 或 `latest`
