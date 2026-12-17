@@ -29,6 +29,7 @@ import type { SessionStore } from './persistence.js';
 import type { SessionRecord } from './persistence.js';
 import type { TerminalProfile } from './terminal/index.js';
 import { resolveProfile, getKindOptions } from './terminal/index.js';
+import { isDefaultWorkspacePath } from './workspace-path.js';
 
 const log = createLogger('terminal-host');
 
@@ -141,21 +142,6 @@ function makeId(): string {
 }
 
 /**
- * 判断路径是否是 DSH 默认工作区目录。
- *
- * DSH 自动创建的默认工作区目录名固定为 "默认工作区"（中文）或 "Default Workspace"（英文），
- * 位于 Documents/deepseek-harness/ 下。该目录是 DSH 内部数据目录，不适合作为终端工作目录，
- * 终端应在用户家目录（~）启动。
- *
- * @param path - 待检查的路径
- * @returns 是否是默认工作区目录
- */
-function isDefaultWorkspace(path: string): boolean {
-  const lastSegment = path.replace(/[/\\]+$/, '').replace(/^.*[/\\]/, '');
-  return lastSegment === '默认工作区' || lastSegment.toLowerCase() === 'default workspace';
-}
-
-/**
  * 解析会话工作目录：优先客户端传的 cwd → workspaceRegistry 遍历查 sessionId → 用户家目录兜底。
  *
  * 默认工作区会话没有绑定具体项目目录，此时终端应在用户家目录（~）启动，
@@ -176,7 +162,7 @@ function resolveSessionCwd(
   workspaceRegistry: unknown,
 ): string {
   const candidates: string[] = [];
-  if (typeof cwd === 'string' && cwd.length > 0 && !isDefaultWorkspace(cwd)) candidates.push(cwd);
+  if (typeof cwd === 'string' && cwd.length > 0 && !isDefaultWorkspacePath(cwd)) candidates.push(cwd);
   if (typeof sessionId === 'string' && sessionId.length > 0 && workspaceRegistry !== undefined) {
     try {
       // workspaceRegistry.list() 返回 Workspace[]，每个含 path 与 sessionIds
@@ -185,7 +171,7 @@ function resolveSessionCwd(
       const workspaces = typeof reg.list === 'function' ? reg.list() : [];
       const ws = workspaces.find(w => Array.isArray(w.sessionIds) && w.sessionIds.includes(sessionId));
       const path = ws?.path;
-      if (typeof path === 'string' && path.length > 0 && !isDefaultWorkspace(path)) candidates.push(path);
+      if (typeof path === 'string' && path.length > 0 && !isDefaultWorkspacePath(path)) candidates.push(path);
     } catch {
       /* workspace 服务不存在或未就绪——降级到下一候选 */
     }
