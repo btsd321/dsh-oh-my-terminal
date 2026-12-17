@@ -50,10 +50,11 @@ export interface PlatformAdapter {
  *
  * @param key - 环境变量名
  * @param fallback - 值缺失时的回落
+ * @param base - 读取来源（默认 process.env）
  * @returns 取到的环境变量值或 fallback
  */
-function envPick(key: string, fallback: string): string {
-  const v = process.env[key];
+function envPick(key: string, fallback: string, base: NodeJS.ProcessEnv = process.env): string {
+  const v = base[key];
   return v === undefined || v === '' ? fallback : v;
 }
 
@@ -102,6 +103,33 @@ function stripLeakedEnv(env: Record<string, string>): void {
   }
 }
 
+/**
+ * 构建 POSIX PTY 子进程环境。
+ *
+ * locale 策略：只补 LANG（缺省时 Linux 用 C.UTF-8、macOS 用 en_US.UTF-8），
+ * 不给未设置的 LC_ALL 硬编码 en_US.UTF-8。LC_ALL 优先级高于 LANG：宿主本来
+ * 继承着合法 LANG（如 zh_CN.UTF-8）时，强设一个机器上没装的 locale 会让 bash
+ * setlocale 失败退回 C locale，把提示符里的中文转义成 M- 记法（乱码）。
+ * 宿主已设置的 LC_ALL 由 `...base` 原样继承。
+ *
+ * @param base - 宿主进程环境（默认 process.env）
+ * @returns 传给 node-pty spawn 的环境变量对象
+ */
+export function buildPosixSessionEnv(base: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const env = {
+    ...base,
+    TERM: 'xterm-256color',
+    COLORTERM: envPick('COLORTERM', 'truecolor', base),
+    PYTHONIOENCODING: envPick('PYTHONIOENCODING', 'utf-8', base),
+    LANG: envPick('LANG', process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8', base),
+  } as Record<string, string>;
+  // 空串 LC_ALL 会让子进程环境里出现无意义的键，删掉后 LANG 才会被 shell 采用
+  if (env.LC_ALL === '') delete env.LC_ALL;
+  // 删除宿主进程泄漏的内部变量（Electron 运行时标志等）
+  stripLeakedEnv(env);
+  return env;
+}
+
 /** POSIX 适配器——处理 openpty 环境（SHELL/TERM/COLORTERM/LANG/LC_ALL） */
 const posixAdapter: PlatformAdapter = {
   detectDefaultShell(): string {
@@ -112,17 +140,7 @@ const posixAdapter: PlatformAdapter = {
     return { file, args: ['-i'] };
   },
   buildSessionEnv(): Record<string, string> {
-    const env = {
-      ...process.env,
-      TERM: 'xterm-256color',
-      COLORTERM: envPick('COLORTERM', 'truecolor'),
-      PYTHONIOENCODING: envPick('PYTHONIOENCODING', 'utf-8'),
-      LANG: envPick('LANG', 'en_US.UTF-8'),
-      LC_ALL: envPick('LC_ALL', 'en_US.UTF-8'),
-    } as Record<string, string>;
-    // 删除宿主进程泄漏的内部变量（Electron 运行时标志等）
-    stripLeakedEnv(env);
-    return env;
+    return buildPosixSessionEnv();
   },
   ptyName: 'xterm-256color',
 };

@@ -143,16 +143,17 @@ function makeId(): string {
 /**
  * 判断路径是否是 DSH 默认工作区目录。
  *
- * DSH 自动创建的默认工作区目录名固定为 "默认工作区"（中文）或 "Default Workspace"（英文），
- * 位于 Documents/deepseek-harness/ 下。该目录是 DSH 内部数据目录，不适合作为终端工作目录，
- * 终端应在用户家目录（~）启动。
+ * 默认工作区位于 `<Documents>/deepseek-harness/` 下，末级目录名随 DSH 版本变化：
+ * 0.3.x 起固定为 language-neutral 的 `default-workspace`（中文系统 Documents 为
+ * `~/文档`），更早版本是 `默认工作区` 或 `Default Workspace`。该目录是 DSH 内部
+ * 数据目录，不适合作为终端工作目录，终端应在用户家目录（~）启动。
  *
  * @param path - 待检查的路径
  * @returns 是否是默认工作区目录
  */
 function isDefaultWorkspace(path: string): boolean {
-  const lastSegment = path.replace(/[/\\]+$/, '').replace(/^.*[/\\]/, '');
-  return lastSegment === '默认工作区' || lastSegment.toLowerCase() === 'default workspace';
+  const lastSegment = path.replace(/[/\\]+$/, '').replace(/^.*[/\\]/, '').toLowerCase();
+  return lastSegment === '默认工作区' || lastSegment === 'default workspace' || lastSegment === 'default-workspace';
 }
 
 /**
