@@ -67,6 +67,7 @@ import { detectBetterSidebar } from './client/compat.js';
 import type { BetterSidebarServiceLike } from './client/compat.js';
 import { createTerminalTabDescriptor } from './client/sidebar-tab.js';
 import { SHORTCUT_COMMAND_ID, SHORTCUT_DEFAULTS } from './constants.js';
+import { isDefaultWorkspacePath } from './workspace-path.js';
 import { createLogger } from './logger.js';
 
 const log = createLogger('terminal-client');
@@ -475,18 +476,18 @@ function TerminalPanel(props: TerminalPanelProps): ReactElement {
    * 本面板挂载所在的 DSH 会话的工作区路径。通过 useWorkspaces（GlobalStandardProps）
    * 查找当前 sessionId 所属的工作区，取其 path 作为新终端的 cwd。
    *
-   * 默认工作区（DSH 自动创建的 "默认工作区" / "Default Workspace"）强制不传 cwd，
-   * 让宿主半兜底到用户家目录（~）——默认工作区的实际目录是 DSH 内部数据目录，
-   * 不适合作为终端工作目录。中英文目录名都匹配。
+   * 默认工作区（DSH 自动创建在 `<Documents>/deepseek-harness/` 下，末级目录名
+   * 可能为 `default-workspace` / `默认工作区` / `Default Workspace`）强制不传
+   * cwd，让宿主半兜底到用户家目录（~）——默认工作区的实际目录是 DSH 内部数据
+   * 目录，不适合作为终端工作目录。
    */
   const workspaceCwd = useWorkspaces?.((s: unknown) => {
     const state = s as { items?: Array<{ sessionIds?: string[]; path?: string }> };
     if (!Array.isArray(state?.items) || typeof sessionId !== 'string') return undefined;
     const ws = state.items.find(w => Array.isArray(w?.sessionIds) && w.sessionIds.includes(sessionId));
     if (typeof ws?.path !== 'string' || ws.path.length === 0) return undefined;
-    // 默认工作区路径最后一段匹配中英文 → 不传 cwd，让宿主半用 ~
-    const lastSegment = ws.path.replace(/[/\\]+$/, '').replace(/^.*[/\\]/, '');
-    if (lastSegment === '默认工作区' || lastSegment.toLowerCase() === 'default workspace') return undefined;
+    // 默认工作区 → 不传 cwd，让宿主半用 ~
+    if (isDefaultWorkspacePath(ws.path)) return undefined;
     return ws.path;
   });
 
