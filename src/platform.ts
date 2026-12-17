@@ -4,7 +4,7 @@
  *              新增平台只需实现 {@link PlatformAdapter} 接口并在 `platform`
  *              选择器里注册，不需要修改 resolveSpawn / buildSessionEnv 等业务代码。
  *
- *              POSIX 适配器处理 openpty 环境（TERM/COLORTERM/LANG/LC_ALL 等），
+ *              POSIX 适配器处理 openpty 环境（TERM/COLORTERM/LANG 等，LC_ALL 只继承宿主值），
  *              Windows 适配器处理 ConPTY 环境（仅 PYTHONIOENCODING）。
  *              node-pty 自动按平台选 ConPTY 或 openpty，本模块不手动 fork。
  *
@@ -43,17 +43,15 @@ export interface PlatformAdapter {
 }
 
 /**
- * 从 process.env 取值：值为 undefined 或空串时回落 fallback。
- *
- * 两适配器的 buildSessionEnv 原先各自定义完全相同的 `pick` 闭包，提取为模块级
- * 函数共用以消除重复。
+ * 从环境变量对象（默认 process.env）取值：值为 undefined 或空串时回落 fallback。
  *
  * @param key - 环境变量名
  * @param fallback - 值缺失时的回落
+ * @param base - 读取来源（默认 process.env）
  * @returns 取到的环境变量值或 fallback
  */
-function envPick(key: string, fallback: string): string {
-  const v = process.env[key];
+function envPick(key: string, fallback: string, base: NodeJS.ProcessEnv = process.env): string {
+  const v = base[key];
   return v === undefined || v === '' ? fallback : v;
 }
 
@@ -102,7 +100,34 @@ function stripLeakedEnv(env: Record<string, string>): void {
   }
 }
 
-/** POSIX 适配器——处理 openpty 环境（SHELL/TERM/COLORTERM/LANG/LC_ALL） */
+/**
+ * 构建 POSIX PTY 子进程环境。
+ *
+ * locale 策略：只补 LANG（缺省时 Linux 用 C.UTF-8、macOS 用 en_US.UTF-8），
+ * 不注入 LC_ALL。LC_ALL 优先级高于 LANG，硬设一个机器上不存在的 locale 会让
+ * bash setlocale 失败退回 C locale，把提示符里的中文转义成 M- 记法；宿主已
+ * 设置的 LC_ALL 原样继承，空串删除。
+ *
+ * @param base - 宿主进程环境（默认 process.env）
+ * @returns 传给 node-pty spawn 的环境变量对象
+ */
+export function buildPosixSessionEnv(base: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(base)) {
+    if (value !== undefined) env[key] = value;
+  }
+  env.TERM = 'xterm-256color';
+  env.COLORTERM = envPick('COLORTERM', 'truecolor', base);
+  env.PYTHONIOENCODING = envPick('PYTHONIOENCODING', 'utf-8', base);
+  env.LANG = envPick('LANG', process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8', base);
+  // 空串 LC_ALL 会让子进程环境里出现无意义的键，删掉后 LANG 才会被 shell 采用
+  if (env.LC_ALL === '') delete env.LC_ALL;
+  // 删除宿主进程泄漏的内部变量（Electron 运行时标志等）
+  stripLeakedEnv(env);
+  return env;
+}
+
+/** POSIX 适配器——处理 openpty 环境（SHELL/TERM/COLORTERM/LANG；LC_ALL 只继承宿主值） */
 const posixAdapter: PlatformAdapter = {
   detectDefaultShell(): string {
     return process.env.SHELL ?? '/bin/bash';
@@ -112,17 +137,7 @@ const posixAdapter: PlatformAdapter = {
     return { file, args: ['-i'] };
   },
   buildSessionEnv(): Record<string, string> {
-    const env = {
-      ...process.env,
-      TERM: 'xterm-256color',
-      COLORTERM: envPick('COLORTERM', 'truecolor'),
-      PYTHONIOENCODING: envPick('PYTHONIOENCODING', 'utf-8'),
-      LANG: envPick('LANG', 'en_US.UTF-8'),
-      LC_ALL: envPick('LC_ALL', 'en_US.UTF-8'),
-    } as Record<string, string>;
-    // 删除宿主进程泄漏的内部变量（Electron 运行时标志等）
-    stripLeakedEnv(env);
-    return env;
+    return buildPosixSessionEnv();
   },
   ptyName: 'xterm-256color',
 };
