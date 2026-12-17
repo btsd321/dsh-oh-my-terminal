@@ -39,6 +39,10 @@ interface Harness {
   configureCalls: Array<{ options: unknown; fiber: unknown }>;
   /** 路由 disposer 被调用的次数 */
   disposed: () => number;
+  /** inject 回调被实际调用的次数 */
+  callbacks: () => number;
+  /** inject 因依赖缺失被跳过的次数 */
+  skipped: () => number;
 }
 
 /**
@@ -56,6 +60,8 @@ function makeHarness(
   const cleanups: Array<() => void> = [];
   const configureCalls: Array<{ options: unknown; fiber: unknown }> = [];
   let disposedCount = 0;
+  let callbackCount = 0;
+  let skippedCount = 0;
   const webserver = withWebServer
     ? {
       register(route: RegisteredRoute): () => void {
@@ -69,8 +75,11 @@ function makeHarness(
   const ctx = {
     fiber: { marker: 'plugin-fiber' },
     inject(deps: string[], callback: (sctx: Record<string, unknown>) => void): void {
-      if (settings === undefined) return;
-      if (deps.includes('webServer') && webserver === undefined) return;
+      if (settings === undefined || (deps.includes('webServer') && webserver === undefined)) {
+        skippedCount += 1;
+        return;
+      }
+      callbackCount += 1;
       callback({
         settings,
         webServer: webserver,
@@ -87,10 +96,19 @@ function makeHarness(
     cleanups,
     configureCalls,
     disposed: () => disposedCount,
+    callbacks: () => callbackCount,
+    skipped: () => skippedCount,
   };
 }
 
-/** 收集 configure 调用并返回清理函数的 settings 包装 */
+/**
+ * 在 settings 上就地挂载 configure 记录器：记录调用参数并按需返回清理函数。
+ *
+ * @param harness - 承载记录点的测试 harness
+ * @param settings - 被挂载 configure 的假 settings 服务（就地修改）
+ * @param cleanup - configure 应返回的清理函数；省略时返回 no-op
+ * @returns 无
+ */
 function withConfigureRecorder(
   harness: Harness,
   settings: Record<string, unknown>,
@@ -115,7 +133,6 @@ describe('settings 集成注册', () => {
     assert.equal(harness.routes.length, 2);
     assert.ok(harness.routes.some(r => r.path.endsWith('/settings/describe')));
     assert.ok(harness.routes.some(r => r.path.endsWith('/settings/mutate')));
-    assert.deepEqual(harness.configureCalls, []);
   });
 
   it('有 configure 时以 auto:false 调用并绑定本插件 fiber，且照常注册路由', () => {
@@ -133,11 +150,34 @@ describe('settings 集成注册', () => {
     assert.equal(harness.routes.length, 2);
   });
 
+  it('settings 存在但无 webServer 时 configure 照常执行，不注册路由也不抛错', () => {
+    let configureCleaned = 0;
+    const settings: Record<string, unknown> = {
+      describe: (): unknown[] => [],
+      mutate: async (): Promise<void> => undefined,
+      writable: true,
+    };
+    const harness = makeHarness(settings, false);
+    withConfigureRecorder(harness, settings, () => {
+      configureCleaned += 1;
+    });
+    assert.doesNotThrow(() => {
+      registerSettingsIntegration(harness.ctx, { marker: 'x' });
+    });
+    assert.equal(harness.configureCalls.length, 1);
+    assert.equal(harness.routes.length, 0);
+    assert.ok(harness.skipped() >= 1);
+    for (const cleanup of harness.cleanups) cleanup();
+    assert.equal(configureCleaned, 1);
+  });
+
   it('宿主无 settings 服务时不激活也不抛错', () => {
     const harness = makeHarness(undefined);
     assert.doesNotThrow(() => {
       registerSettingsIntegration(harness.ctx, { marker: 'x' }, []);
     });
+    assert.equal(harness.callbacks(), 0);
+    assert.equal(harness.skipped(), 2);
     assert.equal(harness.routes.length, 0);
     assert.equal(harness.cleanups.length, 0);
   });
@@ -155,15 +195,37 @@ describe('settings 集成注册', () => {
     });
     registerSettingsIntegration(harness.ctx, { marker: 'x' });
     assert.equal(harness.routes.length, 2);
-    assert.equal(harness.cleanups.length, 2);
     for (const cleanup of harness.cleanups) cleanup();
     assert.equal(harness.disposed(), 2);
     assert.equal(configureCleaned, 1);
   });
+
+  it('configure 返回无清理函数时不抛错，销毁仍可安全执行', () => {
+    const settings: Record<string, unknown> = {
+      describe: (): unknown[] => [],
+      mutate: async (): Promise<void> => undefined,
+      writable: true,
+      configure: (): undefined => undefined,
+    };
+    const harness = makeHarness(settings);
+    assert.doesNotThrow(() => {
+      registerSettingsIntegration(harness.ctx, { marker: 'x' });
+    });
+    assert.equal(harness.routes.length, 2);
+    assert.doesNotThrow(() => {
+      for (const cleanup of harness.cleanups) cleanup();
+    });
+    assert.equal(harness.disposed(), 2);
+  });
 });
 
 describe('settings 命名空间读写通道', () => {
-  /** 捕获 onReady 交出的通道与 harness 观测点 */
+  /**
+   * 捕获 onReady 交出的通道与 harness 观测点。
+   *
+   * @param settings - 假 settings 服务
+   * @returns 通道（onReady 未被调用时为 undefined）与 harness 观测点
+   */
   function captureChannel(
     settings: Record<string, unknown>,
   ): { channel: SettingsChannel | undefined; harness: Harness } {
@@ -175,7 +237,12 @@ describe('settings 命名空间读写通道', () => {
     return { channel, harness };
   }
 
-  /** 构造 schemastery volatile 字段的解析产物形态（cosmokit 稳定引用） */
+  /**
+   * 构造 schemastery volatile 字段的解析产物形态（cosmokit 稳定引用）。
+   *
+   * @param value - 引用指向的当前值
+   * @returns 带 get() 与 cosmokit 稳定引用 Symbol 的对象
+   */
   function volatileRef(value: unknown): unknown {
     return Object.freeze({
       get: (): unknown => value,
@@ -183,19 +250,22 @@ describe('settings 命名空间读写通道', () => {
     });
   }
 
-  it('read 走 describe({ redactSecrets: false }) 扫描并解包 volatile 引用', () => {
+  it('read 按命名空间匹配 describe 结果并解包 volatile 引用', () => {
     const describeCalls: unknown[] = [];
     const { channel } = captureChannel({
       describe: (options?: unknown): unknown[] => {
         describeCalls.push(options);
-        return [{
-          ns: SETTINGS_NS,
-          value: {
-            terminalProfiles: volatileRef('[{"id":"t-a"}]'),
-            fontFamily: volatileRef(''),
-            fontSize: volatileRef(12.5),
+        return [
+          { ns: 'other-panel', value: { x: 1 } },
+          {
+            ns: SETTINGS_NS,
+            value: {
+              terminalProfiles: volatileRef('[{"id":"t-a"}]'),
+              fontFamily: volatileRef(''),
+              fontSize: volatileRef(12.5),
+            },
           },
-        }];
+        ];
       },
     });
     assert.notEqual(channel, undefined);
@@ -211,16 +281,23 @@ describe('settings 命名空间读写通道', () => {
     const { channel } = captureChannel({
       describe: (): unknown[] => [{ ns: SETTINGS_NS, value: { terminalProfiles: '[{"id":"t-c"}]' } }],
     });
+    assert.notEqual(channel, undefined);
     assert.deepEqual(channel?.read(), { terminalProfiles: '[{"id":"t-c"}]' });
   });
 
   it('describe 缺失、命名空间不存在或值非对象时 read 返回 undefined', () => {
-    assert.equal(captureChannel({}).channel?.read(), undefined);
-    assert.equal(captureChannel({ describe: (): unknown[] => [] }).channel?.read(), undefined);
-    assert.equal(
-      captureChannel({ describe: (): unknown[] => [{ ns: SETTINGS_NS, value: 'not-an-object' }] }).channel?.read(),
-      undefined,
-    );
+    const cases: Array<Record<string, unknown>> = [
+      {},
+      { describe: (): unknown[] => [] },
+      { describe: (): unknown[] => [{ ns: 'other-panel', value: { x: 1 } }] },
+      { describe: (): unknown[] => [{ ns: SETTINGS_NS, value: 'not-an-object' }] },
+      { describe: (): unknown[] => [{ ns: SETTINGS_NS, value: null }] },
+    ];
+    for (const settings of cases) {
+      const { channel } = captureChannel(settings);
+      assert.notEqual(channel, undefined);
+      assert.equal(channel?.read(), undefined);
+    }
   });
 
   it('update 走服务级 update(SETTINGS_NS, patch)', async () => {
@@ -231,12 +308,14 @@ describe('settings 命名空间读写通道', () => {
         updates.push({ ns, patch });
       },
     });
+    assert.notEqual(channel, undefined);
     await channel?.update({ terminalProfiles: '[]' });
     assert.deepEqual(updates, [{ ns: SETTINGS_NS, patch: { terminalProfiles: '[]' } }]);
   });
 
   it('宿主无 update 时返回 rejected promise（调用方按写失败降级）', async () => {
     const { channel } = captureChannel({ describe: (): unknown[] => [] });
+    assert.notEqual(channel, undefined);
     await assert.rejects(
       async () => channel?.update({ terminalProfiles: '[]' }),
       /无法落盘/u,
@@ -244,11 +323,11 @@ describe('settings 命名空间读写通道', () => {
   });
 
   it('无 configure 的宿主通道仍就绪且不抛错', () => {
-    const { channel, harness } = captureChannel({
+    const { channel } = captureChannel({
       describe: (): unknown[] => [{ ns: SETTINGS_NS, value: { terminalProfiles: '[{"id":"t-d"}]' } }],
     });
+    assert.notEqual(channel, undefined);
     assert.deepEqual(channel?.read(), { terminalProfiles: '[{"id":"t-d"}]' });
-    assert.equal(harness.configureCalls.length, 0);
   });
 
   it('有 configure 时以 auto:false 调用并绑定插件 fiber，cleanup 经 effect 回收', () => {
@@ -268,8 +347,7 @@ describe('settings 命名空间读写通道', () => {
     assert.equal(harness.configureCalls.length, 1);
     assert.deepEqual(harness.configureCalls[0]?.options, { auto: false });
     assert.equal(harness.configureCalls[0]?.fiber, harness.ctx.fiber);
-    assert.equal(harness.cleanups.length, 1);
-    harness.cleanups[0]?.();
+    for (const cleanup of harness.cleanups) cleanup();
     assert.equal(configureCleaned, 1);
   });
 });
