@@ -1,6 +1,6 @@
 # dsh-oh-my-terminal
 
-[![license](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![node](https://img.shields.io/badge/node-%5E20.19.0%20%7C%7C%20%3E%3D22.0.0-brightgreen)](package.json)
 
 DSH Web GUI 的底部终端面板插件，基于 `@lydell/node-pty` 提供多终端交互式面板，经 WebSocket 与浏览器端的 xterm.js 通信。支持 Windows ConPTY 与 POSIX openpty，无需本地编译。
@@ -112,4 +112,4 @@ src/
 
 ## License
 
-[Apache-2.0](LICENSE)
+[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)
