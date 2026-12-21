@@ -1,6 +1,6 @@
 # dsh-oh-my-terminal
 
-[![license](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![node](https://img.shields.io/badge/node-%5E20.19.0%20%7C%7C%20%3E%3D22.0.0-brightgreen)](package.json)
 
 A bottom terminal panel plugin for DSH Web GUI. Powered by `@lydell/node-pty`, it provides multi-session interactive terminals over WebSocket using xterm.js in the browser. Supports Windows ConPTY and POSIX openpty with no local compilation required.
@@ -114,4 +114,4 @@ The host side and browser side communicate over WebSocket at `/api/dsh-oh-my-ter
 
 ## License
 
-[Apache-2.0](LICENSE)
+[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)
